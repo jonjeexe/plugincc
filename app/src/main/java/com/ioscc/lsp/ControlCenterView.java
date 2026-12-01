@@ -65,6 +65,15 @@ final class ControlCenterView extends FrameLayout {
     private final MediaCard media;
     private TileEditorView editor;
 
+    // cascade wave: every tile is a spring chasing its own delayed target
+    private static final float CASCADE = 0.40f;   // share of the pull used for staggering
+    private static final float SPRING_K = 560f;   // stiffness
+    private static final float SPRING_C = 30f;    // damping (~0.63 ratio: soft bounce)
+    private float[] tx = new float[0], tv = new float[0], tgt = new float[0];
+    private float lastP;
+    private boolean springRunning;
+    private long lastNs;
+
     private float downX, downY;
     private boolean swiping, ignoreGesture;
     private final int slop;
@@ -189,6 +198,7 @@ final class ControlCenterView extends FrameLayout {
             grid.add(t, p, L_POS[i]);
         }
         refreshToggles();
+        settleTiles();
     }
 
     private final Runnable lateRefresh = this::refreshToggles;
@@ -322,6 +332,8 @@ final class ControlCenterView extends FrameLayout {
 
     @Override protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        removeCallbacks(frame);
+        springRunning = false;
         StatusSnap.restore(snapIcons);
         StatusSnap.restore(snapClock);
         main.removeCallbacksAndMessages(null);
@@ -337,19 +349,85 @@ final class ControlCenterView extends FrameLayout {
 
     // ------------------------------------------------------------------ open/close visuals
     void setProgress(float p) {
-        float over = Math.max(0f, p - 1f);   // spring overshoot, only used for scale
         p = Ui.clamp(p, 0f, 1f);
+        lastP = p;
         dim.setAlpha((int) (p * 120));
-        grid.setAlpha(Ui.clamp(p * 1.35f, 0f, 1f));
+        grid.setAlpha(Ui.clamp(p * 3f, 0f, 1f));
         if (morph != null) morph.setProgress(p);
         else status.setAlpha(p);
-        // grows out of the top-right corner
-        float sc = 0.82f + 0.18f * p + over * 0.8f;
-        grid.setPivotX(getWidth() - Ui.dp(getContext(), 28));
-        grid.setPivotY(Ui.statusBarHeight(getContext()));
-        grid.setScaleX(sc);
-        grid.setScaleY(sc);
-        grid.setTranslationY(-(1f - p) * Ui.dp(getContext(), 10));
+        retarget();
+    }
+
+    // ------------------------------------------------------------------ cascade wave
+    private void ensureArrays() {
+        int n = grid.count();
+        if (tx.length != n) {
+            tx = new float[n];
+            tv = new float[n];
+            tgt = new float[n];
+        }
+    }
+
+    /** Each tile starts later the further it is from the top-right corner. */
+    private void retarget() {
+        ensureArrays();
+        for (int i = 0; i < tgt.length; i++) {
+            tgt[i] = Ui.clamp((lastP - grid.delay(i) * CASCADE) / (1f - CASCADE), 0f, 1f);
+        }
+        if (!springRunning) {
+            springRunning = true;
+            lastNs = 0;
+            postOnAnimation(frame);
+        }
+    }
+
+    /** Jump every tile to its target without animating (after a rebuild of the grid). */
+    private void settleTiles() {
+        ensureArrays();
+        for (int i = 0; i < tgt.length; i++) {
+            tgt[i] = Ui.clamp((lastP - grid.delay(i) * CASCADE) / (1f - CASCADE), 0f, 1f);
+            tx[i] = tgt[i];
+            tv[i] = 0f;
+            applyTile(i, tx[i]);
+        }
+    }
+
+    private final Runnable frame = new Runnable() {
+        @Override public void run() {
+            long now = System.nanoTime();
+            float dt = lastNs == 0 ? 1f / 60f : Math.min((now - lastNs) / 1e9f, 0.032f);
+            lastNs = now;
+            ensureArrays();
+            boolean moving = false;
+            for (int i = 0; i < tx.length; i++) {
+                float a = SPRING_K * (tgt[i] - tx[i]) - SPRING_C * tv[i];
+                tv[i] += a * dt;
+                tx[i] += tv[i] * dt;
+                if (Math.abs(tgt[i] - tx[i]) < 0.002f && Math.abs(tv[i]) < 0.02f) {
+                    tx[i] = tgt[i];
+                    tv[i] = 0f;
+                } else {
+                    moving = true;
+                }
+                applyTile(i, tx[i]);
+            }
+            if (moving) postOnAnimation(this);
+            else springRunning = false;
+        }
+    };
+
+    /** x: 0 = hidden above/right, 1 = in place; slightly above 1 while the spring overshoots. */
+    private void applyTile(int i, float x) {
+        View v = grid.kid(i);
+        if (v == null) return;
+        float inv = 1f - x;
+        float travel = Ui.dp(getContext(), 18) + grid.delay(i) * Ui.dp(getContext(), 34);
+        v.setTranslationY(-inv * travel);
+        v.setTranslationX(inv * Ui.dp(getContext(), 10));
+        float sc = 0.86f + 0.14f * x;
+        v.setScaleX(sc);
+        v.setScaleY(sc);
+        v.setAlpha(Ui.clamp(x * 1.6f, 0f, 1f));
     }
 
     // ------------------------------------------------------------------ gestures
@@ -431,7 +509,25 @@ final class ControlCenterView extends FrameLayout {
         private final ArrayList<int[]> lands = new ArrayList<>();
         private final ArrayList<int[]> rects = new ArrayList<>();
 
-        Grid(Context c) { super(c); }
+        Grid(Context c) {
+            super(c);
+            setClipChildren(false); // sliders may stretch past their cell (rubber band)
+        }
+
+        int count() { return kids.size(); }
+
+        View kid(int i) { return i < kids.size() ? kids.get(i) : null; }
+
+        /** 0..1 stagger: 0 at the top-right corner, 1 at the far bottom-left. */
+        float delay(int i) {
+            if (i >= rects.size() || getWidth() == 0 || getHeight() == 0) return 0f;
+            int[] r = rects.get(i);
+            float cx = (r[0] + r[2]) / 2f, cy = (r[1] + r[3]) / 2f;
+            float dx = 1f - cx / getWidth();   // 0 on the right edge
+            dx = 1f - dx;                      // 0 right .. 1 left
+            float dy = (cy - statusTop) / Math.max(1f, getHeight() - statusTop);
+            return Ui.clamp(0.7f * dy + 0.3f * dx, 0f, 1f);
+        }
 
         void add(View v, int[] portrait, int[] landscape) {
             kids.add(v);

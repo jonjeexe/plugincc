@@ -222,7 +222,7 @@ final class ControlCenter implements PullPanel {
     private void setProgress(float p) {
         progress = p;
         if (view != null) view.setProgress(p);
-        updateBlur(Math.min(p, 1f));
+        updateBlur(p);
     }
 
     private void updateBlur(float p) {
@@ -251,11 +251,11 @@ final class ControlCenter implements PullPanel {
         if (anim != null) anim.cancel();
         ValueAnimator a = ValueAnimator.ofFloat(progress, target);
         if (target > 0.5f) {
-            // open: iOS style spring with a small overshoot
-            a.setDuration(Math.max(200L, (long) (Math.abs(target - progress) * 560f)));
-            a.setInterpolator(SpringCurve.ios());
+            // open: gentle ease-out; the per-tile springs in ControlCenterView add the wave + bounce
+            a.setDuration(Math.max(200L, (long) (Math.abs(target - progress) * 480f)));
+            a.setInterpolator(new android.view.animation.PathInterpolator(0.3f, 0.1f, 0.3f, 1f));
         } else {
-            // close: smooth, no bounce
+            // close: fast start, long smooth settle, no bounce
             a.setDuration(Math.max(120L, (long) (Math.abs(target - progress) * 320f)));
             a.setInterpolator(new android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f));
         }
