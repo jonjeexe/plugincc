@@ -203,6 +203,7 @@ final class NotificationCenterView extends FrameLayout implements NotifSource.Li
 
     // ------------------------------------------------------------------ open/close visuals
     void setProgress(float p) {
+        float over = Math.max(0f, p - 1f);   // rubber-band over-pull: stretch the panel a little
         p = Ui.clamp(p, 0f, 1f);
         dim.setAlpha((int) (p * 130));
         body.setAlpha(Ui.clamp(p * 1.35f, 0f, 1f));
@@ -210,8 +211,8 @@ final class NotificationCenterView extends FrameLayout implements NotifSource.Li
         float sc = 0.88f + 0.12f * p;
         body.setPivotX(Ui.dp(getContext(), 28));
         body.setPivotY(Ui.statusBarHeight(getContext()));
-        body.setScaleX(sc);
-        body.setScaleY(sc);
+        body.setScaleX(sc - over * 0.25f);
+        body.setScaleY(sc + over * 1.2f);
         body.setTranslationY(-(1f - p) * Ui.dp(getContext(), 10));
     }
 

@@ -45,6 +45,13 @@ final class Ui {
                 | ((int) (ag + (bg - ag) * t) << 8) | (int) (ab + (bb - ab) * t);
     }
 
+    /** Rubber-band: 1:1 up to 1, then resists and saturates at about 1.07. */
+    static float rubber(float r) {
+        if (r <= 0f) return 0f;
+        if (r <= 1f) return r;
+        return 1f + 0.07f * (1f - 1f / (1f + (r - 1f) * 3f));
+    }
+
     static float clamp(float v, float lo, float hi) {
         return Math.max(lo, Math.min(hi, v));
     }

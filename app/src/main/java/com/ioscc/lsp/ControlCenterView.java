@@ -349,6 +349,11 @@ final class ControlCenterView extends FrameLayout {
 
     // ------------------------------------------------------------------ open/close visuals
     void setProgress(float p) {
+        float over = Math.max(0f, p - 1f);   // rubber-band over-pull: stretch the grid a little
+        grid.setPivotX(getWidth() / 2f);
+        grid.setPivotY(Ui.statusBarHeight(getContext()));
+        grid.setScaleY(1f + over * 1.2f);
+        grid.setScaleX(1f - over * 0.25f);
         p = Ui.clamp(p, 0f, 1f);
         lastP = p;
         dim.setAlpha((int) (p * 120));

@@ -101,7 +101,7 @@ final class ControlCenter implements PullPanel {
                     dragging = true;
                     attach();
                 }
-                if (dragging && attached) setProgress(Ui.clamp(dy / reveal, 0f, 1f));
+                if (dragging && attached) setProgress(Ui.rubber(dy / reveal));
                 break;
             }
             case MotionEvent.ACTION_UP:
@@ -222,7 +222,7 @@ final class ControlCenter implements PullPanel {
     private void setProgress(float p) {
         progress = p;
         if (view != null) view.setProgress(p);
-        updateBlur(p);
+        updateBlur(Math.min(p, 1f));
     }
 
     private void updateBlur(float p) {
@@ -250,7 +250,11 @@ final class ControlCenter implements PullPanel {
     private void animateTo(float target) {
         if (anim != null) anim.cancel();
         ValueAnimator a = ValueAnimator.ofFloat(progress, target);
-        if (target > 0.5f) {
+        if (progress > 1f && target > 0.5f) {
+            // released while over-pulled: elastic snap back, small jelly overshoot
+            a.setDuration(560L);
+            a.setInterpolator(new SpringCurve(0.5, 10.0));
+        } else if (target > 0.5f) {
             // open: gentle ease-out; the per-tile springs in ControlCenterView add the wave + bounce
             a.setDuration(Math.max(200L, (long) (Math.abs(target - progress) * 480f)));
             a.setInterpolator(new android.view.animation.PathInterpolator(0.3f, 0.1f, 0.3f, 1f));
