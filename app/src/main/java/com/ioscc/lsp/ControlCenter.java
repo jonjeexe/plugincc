@@ -275,6 +275,25 @@ final class ControlCenter implements PullPanel {
         a.start();
     }
 
+    /** Open requests from outside the status bar gesture (home screen swipe-down, API calls). */
+    boolean canOpenProgrammatically() {
+        Prefs.reload();
+        return Prefs.ccEnabled() && !attached && main != null;
+    }
+
+    void openAnimated() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post(this::openAnimated);
+            return;
+        }
+        if (attached) return;
+        attach();
+        if (attached) {
+            setProgress(0f);
+            animateTo(1f);
+        }
+    }
+
     /** Animated close; safe from any thread. */
     void close() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
