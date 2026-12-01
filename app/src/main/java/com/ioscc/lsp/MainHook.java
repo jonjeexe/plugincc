@@ -6,6 +6,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 
 import java.lang.reflect.Method;
 import java.util.Set;
@@ -37,6 +38,8 @@ public class MainHook implements IXposedHookLoadPackage {
         step("statusbar", () -> hookStatusBar(cl));
         step("keyguard", () -> hookKeyguardTouch(cl));
         step("collapse", () -> hookCollapse(cl));
+        step("expand", () -> hookExpandRequests(cl));
+        step("shadeblock", () -> hookShadeEntryPoints(cl));
         step("expansion", () -> hookExpansion(cl));
                 step("shade", () -> hookShade(cl));
         step("tilehost", () -> hookTileHost(cl));
@@ -177,7 +180,14 @@ public class MainHook implements IXposedHookLoadPackage {
         XposedBridge.hookAllMethods(bar, "onTouchEvent", hook);
     }
 
-    /** On the lockscreen the status bar view is not used, the shade window gets the touches. */
+    /** True while we replay a CANCEL into the stock window, so our own hook ignores it. */
+    private static volatile boolean injecting;
+
+    /**
+     * On the lockscreen the status bar view is not used, the shade window gets the touches.
+     * Top edge: claimed at once. Anywhere else: a downward swipe is claimed as soon as it is recognised,
+     * the stock window gets a CANCEL so its own shade never opens.
+     */
     private static void hookKeyguardTouch(ClassLoader cl) {
         // A13 / A14: com.android.systemui.shade ; older: statusbar.phone
         Class<?> win = needClass(cl,
@@ -186,30 +196,72 @@ public class MainHook implements IXposedHookLoadPackage {
         hookAll(win, "dispatchTouchEvent", new XC_MethodHook() {
             private PullPanel target;
             private boolean block;
+            private boolean undecided;
+            private MotionEvent downEv;
+
+            private void dropDown() {
+                undecided = false;
+                if (downEv != null) {
+                    downEv.recycle();
+                    downEv = null;
+                }
+            }
 
             @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (injecting) return;
                 try {
                     ControlCenter cc = ControlCenter.get();
                     if (cc == null) return;
+                    View self = (View) p.thisObject;
                     MotionEvent e = (MotionEvent) p.args[0];
                     int a = e.getActionMasked();
                     if (a == MotionEvent.ACTION_DOWN) {
                         StatusSnap.remember(p.thisObject);
                         target = null;
-                        block = customPanelShowing() && cc.isKeyguardLocked()
-                                && e.getRawY() <= cc.statusBarHeight() * 1.6f;
+                        dropDown();
+                        float top = cc.statusBarHeight() * 1.6f;
+                        block = customPanelShowing() && cc.isKeyguardLocked() && e.getRawY() <= top;
+                        if (!block && shadeFraction == 0f && cc.isKeyguardLocked() && !customPanelShowing()) {
+                            if (e.getRawY() <= top) {
+                                target = pick(e.getRawX());
+                            } else if (e.getRawY() < self.getHeight() * 0.85f) {
+                                // swipe down from anywhere on the lockscreen: decide on the first moves
+                                downEv = MotionEvent.obtain(e);
+                                undecided = true;
+                            }
+                        }
                     }
                     if (block) {
                         if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) block = false;
                         p.setResult(true);
                         return;
                     }
-                    if (a == MotionEvent.ACTION_DOWN) {
-                        if (shadeFraction == 0f && cc.isKeyguardLocked()
-                                && e.getRawY() <= cc.statusBarHeight() * 1.6f) {
-                            target = pick(e.getRawX());
+                    if (undecided && target == null && downEv != null && a == MotionEvent.ACTION_MOVE) {
+                        int slop = ViewConfiguration.get(self.getContext()).getScaledTouchSlop();
+                        float dy = e.getRawY() - downEv.getRawY();
+                        float dx = e.getRawX() - downEv.getRawX();
+                        if (dy > slop && dy > Math.abs(dx) * 0.6f) {
+                            PullPanel t = shadeFraction == 0f ? pick(downEv.getRawX()) : null;
+                            if (t != null) {
+                                // the stock shade must not open: cancel its gesture, then take over
+                                MotionEvent c = MotionEvent.obtain(e);
+                                c.setAction(MotionEvent.ACTION_CANCEL);
+                                injecting = true;
+                                try {
+                                    self.dispatchTouchEvent(c);
+                                } finally {
+                                    injecting = false;
+                                    c.recycle();
+                                }
+                                target = t;
+                                target.onExternalTouch(downEv);
+                            }
+                            dropDown();
+                        } else if (dy < -slop || Math.abs(dx) > slop * 1.5f) {
+                            dropDown(); // upward (unlock) or sideways: not ours
                         }
                     }
+                    if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) dropDown();
                     if (target != null) {
                         target.onExternalTouch(e);
                         if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) target = null;
@@ -217,10 +269,108 @@ public class MainHook implements IXposedHookLoadPackage {
                     }
                 } catch (Throwable t) {
                     target = null;
+                    dropDown();
                     XposedBridge.log(t);
                 }
             }
         });
+    }
+
+    /**
+     * Requests from outside SystemUI's own touch handling (launcher "swipe down on home screen",
+     * StatusBarManager.expandNotificationsPanel, ...) open our panels instead of the stock shade.
+     */
+    private static void hookExpandRequests(ClassLoader cl) {
+        Class<?> cq = XposedHelpers.findClass("com.android.systemui.statusbar.CommandQueue", cl);
+        int n = hookAll(cq, "animateExpandNotificationsPanel", new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                try {
+                    NotificationCenter nc = NotificationCenter.get();
+                    if (nc != null && nc.canOpenProgrammatically()) {
+                        nc.openAnimated();
+                        p.setResult(null);
+                    }
+                } catch (Throwable t) {
+                    XposedBridge.log(t);
+                }
+            }
+        });
+        n += hookAll(cq, "animateExpandSettingsPanel", new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                try {
+                    ControlCenter cc = ControlCenter.get();
+                    if (cc != null && cc.canOpenProgrammatically()) {
+                        cc.openAnimated();
+                        p.setResult(null);
+                    }
+                } catch (Throwable t) {
+                    XposedBridge.log(t);
+                }
+            }
+        });
+        if (n == 0) throw new IllegalStateException("animateExpand* not found");
+    }
+
+    /** Remaining routes into the stock shade (adb, accessibility, heads-up, ShadeController) go to our panels. */
+    private static void hookShadeEntryPoints(ClassLoader cl) {
+        Class<?> npvc = needClass(cl, "com.android.systemui.shade.NotificationPanelViewController",
+                "com.android.systemui.statusbar.phone.NotificationPanelViewController");
+        XC_MethodHook toNc = new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                try {
+                    NotificationCenter nc = NotificationCenter.get();
+                    if (nc == null) return;
+                    if (p.args != null && p.args.length > 0 && p.args[0] instanceof Boolean
+                            && !((Boolean) p.args[0])) return; // expand(false): keyguard bookkeeping, keep
+                    if (nc.canOpenProgrammatically()) {
+                        nc.openAnimated();
+                        p.setResult(null);
+                    } else if (nc.isShowing()) {
+                        p.setResult(null);
+                    }
+                } catch (Throwable t) {
+                    XposedBridge.log(t);
+                }
+            }
+        };
+        int n = hookAll(npvc, "expandShadeToNotifications", toNc) + hookAll(npvc, "expand", toNc);
+        n += hookAll(npvc, "expandWithQs", new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                try {
+                    ControlCenter cc = ControlCenter.get();
+                    if (cc == null) return;
+                    if (cc.canOpenProgrammatically()) {
+                        cc.openAnimated();
+                        p.setResult(null);
+                    } else if (cc.isShowing()) {
+                        p.setResult(null);
+                    }
+                } catch (Throwable t) {
+                    XposedBridge.log(t);
+                }
+            }
+        });
+        // touch-driven opening of the stock shade (unlocked, shade closed): drop it completely.
+        // Lockscreen is left alone (swipe-to-unlock needs these); our own claim handles it there.
+        XC_MethodHook noTouchOpen = new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                try {
+                    if (shadeFraction != 0f) return;
+                    Prefs.reload();
+                    if (!Prefs.ncEnabled() && !Prefs.ccEnabled()) return;
+                    ControlCenter cc = ControlCenter.get();
+                    if (cc == null || cc.isKeyguardLocked()) return;
+                    if ("startExpandMotion".equals(((Method) p.method).getName())
+                            || (p.args.length > 1 && p.args[1] instanceof Boolean && (Boolean) p.args[1])) {
+                        p.setResult(null);
+                    }
+                } catch (Throwable t) {
+                    XposedBridge.log(t);
+                }
+            }
+        };
+        n += hookAll(npvc, "startExpandMotion", noTouchOpen) + hookAll(npvc, "fling", noTouchOpen);
+        if (n == 0) throw new IllegalStateException("no shade entry points found");
     }
 
     private static Object commandQueue;
