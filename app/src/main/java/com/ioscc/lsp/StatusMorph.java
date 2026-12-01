@@ -72,7 +72,7 @@ final class StatusMorph extends FrameLayout {
     }
 
     /** Dark status bar icons (light wallpaper) are inverted so they stay visible on the dim background. */
-    private static void tint(ImageView iv, Bitmap b) {
+    static void tint(ImageView iv, Bitmap b) {
         try {
             long sum = 0, n = 0;
             for (int y = 0; y < b.getHeight(); y += 2) {

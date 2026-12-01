@@ -352,8 +352,10 @@ final class ControlCenterView extends FrameLayout {
         float over = Math.max(0f, p - 1f);   // rubber-band over-pull: stretch the grid a little
         grid.setPivotX(getWidth() / 2f);
         grid.setPivotY(Ui.statusBarHeight(getContext()));
-        grid.setScaleY(1f + over * 1.2f);
-        grid.setScaleX(1f - over * 0.25f);
+        grid.setScaleY(1f + over * 0.5f);
+        grid.setScaleX(1f - over * 0.1f);
+        // over-pull: tiles move down a little, like extra top padding, then spring back
+        grid.setTranslationY(over * Ui.dp(getContext(), 380));
         p = Ui.clamp(p, 0f, 1f);
         lastP = p;
         dim.setAlpha((int) (p * 120));

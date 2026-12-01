@@ -53,6 +53,12 @@ final class NotificationCenterView extends FrameLayout implements NotifSource.Li
     /** which card is in front of each collapsed stack (index into the app's notifications, 0 = newest) */
     private final NowPlayingCard nowPlaying;
 
+    // status bar clock morph (real clock slides down into the big clock) + static icon copy
+    private StatusSnap.Part snapIcons, snapClock;
+    private ImageView iconsIv, clockIv;
+    private View hdrTime, hdrDate;
+    private float clockScale = 3f, clockDx, clockDy;
+
     NotificationCenterView(Context c, NotificationCenter ctl) {
         super(c);
         this.ctl = ctl;
@@ -78,8 +84,10 @@ final class NotificationCenterView extends FrameLayout implements NotifSource.Li
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         body.addView(scroll, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        body.addView(buildHeader(c, sb),
-                new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, headerH, Gravity.TOP));
+        LinearLayout hdr = buildHeader(c, sb);
+        body.addView(hdr, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, headerH, Gravity.TOP));
+        hdrTime = hdr.getChildAt(0);
+        hdrDate = hdr.getChildAt(1);
 
         clear = new TextView(c);
         clear.setText("Clear all");
@@ -112,8 +120,41 @@ final class NotificationCenterView extends FrameLayout implements NotifSource.Li
         nowPlaying = new NowPlayingCard(c);
         nowPlaying.setOnActiveChanged(() ->
                 empty.setVisibility(shown.isEmpty() && !nowPlaying.isActive() ? VISIBLE : GONE));
+        setupStatusMorph(c, sb);
         setProgress(0f);
         rebuild(NotifSource.current());
+    }
+
+    /** Copies of the real status bar clock / icons: the clock flies down and grows into the big clock. */
+    private void setupStatusMorph(Context c, int sb) {
+        try {
+            snapClock = StatusSnap.capture(c, "clock");
+            if (snapClock == null) return;
+            snapIcons = StatusSnap.capture(c, "system_icons", "status_bar_end_side_content", "statusIcons");
+            if (snapIcons != null) {
+                iconsIv = new ImageView(c);
+                iconsIv.setImageBitmap(snapIcons.bmp);
+                StatusMorph.tint(iconsIv, snapIcons.bmp);
+                LayoutParams ilp = new LayoutParams(snapIcons.w, snapIcons.h, Gravity.TOP | Gravity.LEFT);
+                ilp.leftMargin = snapIcons.x;
+                ilp.topMargin = snapIcons.y;
+                addView(iconsIv, ilp);
+            }
+            clockIv = new ImageView(c);
+            clockIv.setImageBitmap(snapClock.bmp);
+            StatusMorph.tint(clockIv, snapClock.bmp);
+            LayoutParams clp = new LayoutParams(snapClock.w, snapClock.h, Gravity.TOP | Gravity.LEFT);
+            clp.leftMargin = snapClock.x;
+            clp.topMargin = snapClock.y;
+            addView(clockIv, clp);
+            clockIv.setPivotX(0f);
+            clockIv.setPivotY(0f);
+            clockScale = Ui.clamp(Ui.dp(c, 60) / (float) Math.max(1, snapClock.h), 1.5f, 4.5f);
+            clockDx = Ui.dp(c, 26) - snapClock.x;
+            clockDy = sb + Ui.dp(c, 8) - snapClock.y;
+        } catch (Throwable ignored) {
+            clockIv = null;
+        }
     }
 
     private static LinearLayout buildHeader(Context c, int sb) {
@@ -143,6 +184,8 @@ final class NotificationCenterView extends FrameLayout implements NotifSource.Li
     // ------------------------------------------------------------------ data
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        StatusSnap.hide(snapIcons);
+        StatusSnap.hide(snapClock);
         NotifSource.addListener(this);
         NotifSource.refresh();
         nowPlaying.start();
@@ -150,6 +193,8 @@ final class NotificationCenterView extends FrameLayout implements NotifSource.Li
 
     @Override protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        StatusSnap.restore(snapIcons);
+        StatusSnap.restore(snapClock);
         NotifSource.removeListener(this);
         nowPlaying.stop();
     }
@@ -211,9 +256,21 @@ final class NotificationCenterView extends FrameLayout implements NotifSource.Li
         float sc = 0.88f + 0.12f * p;
         body.setPivotX(Ui.dp(getContext(), 28));
         body.setPivotY(Ui.statusBarHeight(getContext()));
-        body.setScaleX(sc - over * 0.25f);
-        body.setScaleY(sc + over * 1.2f);
-        body.setTranslationY(-(1f - p) * Ui.dp(getContext(), 10));
+        body.setScaleX(sc - over * 0.1f);
+        body.setScaleY(sc + over * 0.5f);
+        // over-pull: the content moves down a little, like extra top padding, then springs back
+        body.setTranslationY(-(1f - p) * Ui.dp(getContext(), 10) + over * Ui.dp(getContext(), 380));
+        if (clockIv != null) {
+            float e = p;
+            clockIv.setAlpha(Ui.clamp(1f - e * 2.5f, 0f, 1f));
+            clockIv.setTranslationX(clockDx * e);
+            clockIv.setTranslationY(clockDy * e);
+            float k = 1f + (clockScale - 1f) * e;
+            clockIv.setScaleX(k);
+            clockIv.setScaleY(k);
+            hdrTime.setAlpha(Ui.clamp((e - 0.3f) / 0.7f, 0f, 1f));
+            hdrDate.setAlpha(Ui.clamp((e - 0.5f) / 0.5f, 0f, 1f));
+        }
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
