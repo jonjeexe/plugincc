@@ -66,9 +66,9 @@ final class ControlCenterView extends FrameLayout {
     private TileEditorView editor;
 
     // cascade wave: every tile is a spring chasing its own delayed target
-    private static final float CASCADE = 0.40f;   // share of the pull used for staggering
-    private static final float SPRING_K = 560f;   // stiffness
-    private static final float SPRING_C = 30f;    // damping (~0.63 ratio: soft bounce)
+    private static final float CASCADE = 0.50f;   // share of the pull used for staggering
+    private static final float SPRING_K = 420f;   // stiffness
+    private static final float SPRING_C = 24f;    // damping (~0.59 ratio: soft flag-like bounce)
     private float[] tx = new float[0], tv = new float[0], tgt = new float[0];
     private float lastP;
     private boolean springRunning;
@@ -416,18 +416,25 @@ final class ControlCenterView extends FrameLayout {
         }
     };
 
-    /** x: 0 = hidden above/right, 1 = in place; slightly above 1 while the spring overshoots. */
+    /**
+     * Flag physics. x: 0 = pulled into the top-right corner (the "pole"), 1 = in place, slightly above 1 while
+     * the spring overshoots. Every tile is scaled towards the corner by its own amount, so lower rows lag,
+     * the grid first looks compressed, then unfurls; spring velocity adds a sideways drag and a small tilt.
+     */
     private void applyTile(int i, float x) {
         View v = grid.kid(i);
         if (v == null) return;
-        float inv = 1f - x;
-        float travel = Ui.dp(getContext(), 18) + grid.delay(i) * Ui.dp(getContext(), 34);
-        v.setTranslationY(-inv * travel);
-        v.setTranslationX(inv * Ui.dp(getContext(), 10));
-        float sc = 0.86f + 0.14f * x;
-        v.setScaleX(sc);
-        v.setScaleY(sc);
-        v.setAlpha(Ui.clamp(x * 1.6f, 0f, 1f));
+        Context c = getContext();
+        float s = 0.74f + 0.26f * x;
+        float px = getWidth() - Ui.dp(c, 28), py = Ui.statusBarHeight(c);
+        float vel = Ui.clamp(i < tv.length ? tv[i] : 0f, -5f, 5f);
+        float d = grid.delay(i);
+        v.setTranslationX((grid.cx(i) - px) * (s - 1f) + vel * Ui.dp(c, 3.5f) * (0.4f + d));
+        v.setTranslationY((grid.cy(i) - py) * (s - 1f) - vel * Ui.dp(c, 1.5f) * d);
+        v.setRotation(-vel * 1.4f * (0.3f + d));
+        v.setScaleX(s);
+        v.setScaleY(s);
+        v.setAlpha(Ui.clamp(x * 1.8f, 0f, 1f));
     }
 
     // ------------------------------------------------------------------ gestures
@@ -517,6 +524,10 @@ final class ControlCenterView extends FrameLayout {
         int count() { return kids.size(); }
 
         View kid(int i) { return i < kids.size() ? kids.get(i) : null; }
+
+        float cx(int i) { int[] r = rects.get(i); return (r[0] + r[2]) / 2f; }
+
+        float cy(int i) { int[] r = rects.get(i); return (r[1] + r[3]) / 2f; }
 
         /** 0..1 stagger: 0 at the top-right corner, 1 at the far bottom-left. */
         float delay(int i) {
