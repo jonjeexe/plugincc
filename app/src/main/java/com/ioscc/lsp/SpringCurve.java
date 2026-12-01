@@ -12,6 +12,8 @@ final class SpringCurve implements TimeInterpolator {
         wd = w0 * Math.sqrt(1.0 - zeta * zeta);
     }
 
+    static SpringCurve ios() { return new SpringCurve(0.72, 9.0); }
+
     @Override public float getInterpolation(float t) {
         if (t <= 0f) return 0f;
         if (t >= 1f) return 1f;
