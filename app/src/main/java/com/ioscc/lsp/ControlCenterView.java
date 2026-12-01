@@ -337,13 +337,14 @@ final class ControlCenterView extends FrameLayout {
 
     // ------------------------------------------------------------------ open/close visuals
     void setProgress(float p) {
+        float over = Math.max(0f, p - 1f);   // spring overshoot, only used for scale
         p = Ui.clamp(p, 0f, 1f);
         dim.setAlpha((int) (p * 120));
         grid.setAlpha(Ui.clamp(p * 1.35f, 0f, 1f));
         if (morph != null) morph.setProgress(p);
         else status.setAlpha(p);
         // grows out of the top-right corner
-        float sc = 0.82f + 0.18f * p;
+        float sc = 0.82f + 0.18f * p + over * 0.8f;
         grid.setPivotX(getWidth() - Ui.dp(getContext(), 28));
         grid.setPivotY(Ui.statusBarHeight(getContext()));
         grid.setScaleX(sc);
