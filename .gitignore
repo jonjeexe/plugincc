@@ -1,0 +1,11 @@
+*.iml
+.gradle/
+build/
+local.properties
+.idea/
+# NEVER commit ROM sources or signing keys
+gradle_pack/
+*.pk8
+*.pem
+*.jks
+*.keystore
