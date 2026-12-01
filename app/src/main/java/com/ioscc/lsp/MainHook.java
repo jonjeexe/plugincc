@@ -253,31 +253,12 @@ public class MainHook implements IXposedHookLoadPackage {
     }
 
     // ------------------------------------------------------------------ home-screen swipe down (launcher -> SystemUI)
-    /** Launcher swipe-down on the home screen calls expand/toggleNotificationPanel; open our Control Center instead. */
+    /** Launcher swipe-down on the home screen calls expand/toggleNotificationPanel; block it (return null). */
     private static void hookOverviewProxy(ClassLoader cl) {
         Class<?> ops = XposedHelpers.findClass("com.android.systemui.recents.OverviewProxyService", cl);
         XC_MethodHook h = new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam p) {
-                try {
-                    final ControlCenter cc = ControlCenter.get();
-                    Prefs.reload();
-                    if (cc == null || !Prefs.ccEnabled()) return; // fall back to stock panel
-                    p.setResult(null);
-                    new Handler(Looper.getMainLooper()).post(() -> {
-                        try {
-                            if (cc.isShowing()) {
-                                cc.closeNow();
-                            } else {
-                                XposedHelpers.callMethod(cc, "attach");
-                                XposedHelpers.callMethod(cc, "animateTo", 1f);
-                            }
-                        } catch (Throwable t) {
-                            XposedBridge.log(t);
-                        }
-                    });
-                } catch (Throwable t) {
-                    XposedBridge.log(t);
-                }
+                p.setResult(null); // block stock notification panel / QS from the home-screen gesture
             }
         };
         int n = 0;
